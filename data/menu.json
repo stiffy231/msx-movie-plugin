@@ -1,0 +1,172 @@
+{
+    "type": "list",
+    "headline": "FilmHub MSX - Зарубежные новинки",
+    "preload": "next",
+    "items": [
+        {
+            "id": "movies_new",
+            "title": "🆕 Новинки кино",
+            "description": "Самые новые зарубежные фильмы",
+            "icon": "msx-white-soft:movie",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_new"
+        },
+        {
+            "id": "movies_popular",
+            "title": "🔥 Популярное",
+            "description": "Популярные фильмы сейчас",
+            "icon": "msx-white-soft:fire",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_popular"
+        },
+        {
+            "id": "movies_top_rated",
+            "title": "⭐ Лучшие фильмы",
+            "description": "Фильмы с высоким рейтингом",
+            "icon": "msx-white-soft:star",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_top_rated"
+        },
+        {
+            "id": "movies_upcoming",
+            "title": "📅 Скоро в кино",
+            "description": "Ожидаемые премьеры",
+            "icon": "msx-white-soft:calendar",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_upcoming"
+        },
+        {
+            "id": "divider_genres",
+            "title": "──────────────",
+            "description": "Жанры",
+            "icon": "transparent",
+            "color": "transparent",
+            "action": ""
+        },
+        {
+            "id": "movies_action",
+            "title": "💥 Боевики",
+            "description": "Экшен фильмы",
+            "icon": "msx-white-soft:explosion",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_action"
+        },
+        {
+            "id": "movies_comedy",
+            "title": "😂 Комедии",
+            "description": "Комедийные фильмы",
+            "icon": "msx-white-soft:laugh",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_comedy"
+        },
+        {
+            "id": "movies_drama",
+            "title": "🎭 Драмы",
+            "description": "Драматические фильмы",
+            "icon": "msx-white-soft:theater",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_drama"
+        },
+        {
+            "id": "movies_horror",
+            "title": "👻 Ужасы",
+            "description": "Фильмы ужасов",
+            "icon": "msx-white-soft:skull",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_horror"
+        },
+        {
+            "id": "movies_scifi",
+            "title": "🚀 Фантастика",
+            "description": "Научная фантастика",
+            "icon": "msx-white-soft:rocket",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_scifi"
+        },
+        {
+            "id": "movies_romance",
+            "title": "💕 Мелодрамы",
+            "description": "Романтические фильмы",
+            "icon": "msx-white-soft:heart",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_romance"
+        },
+        {
+            "id": "movies_thriller",
+            "title": "😱 Триллеры",
+            "description": "Психологические триллеры",
+            "icon": "msx-white-soft:visibility-off",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_thriller"
+        },
+        {
+            "id": "movies_crime",
+            "title": "🔫 Криминал",
+            "description": "Криминальные фильмы",
+            "icon": "msx-white-soft:local-police",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_crime"
+        },
+        {
+            "id": "movies_adventure",
+            "title": "🗺️ Приключения",
+            "description": "Приключенческие фильмы",
+            "icon": "msx-white-soft:explore",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_adventure"
+        },
+        {
+            "id": "movies_animation",
+            "title": "🎨 Анимация",
+            "description": "Анимационные фильмы",
+            "icon": "msx-white-soft:palette",
+            "color": "msx-glass",
+            "action": "content:request:interaction:movies_animation"
+        },
+        {
+            "id": "divider_more",
+            "title": "──────────────",
+            "description": "Ещё",
+            "icon": "transparent",
+            "color": "transparent",
+            "action": ""
+        },
+        {
+            "id": "series",
+            "title": "📺 Сериалы",
+            "description": "Зарубежные сериалы",
+            "icon": "msx-white-soft:tv",
+            "color": "msx-glass",
+            "action": "content:request:interaction:series"
+        },
+        {
+            "id": "search",
+            "title": "🔍 Поиск",
+            "description": "Поиск фильмов",
+            "icon": "msx-white-soft:search",
+            "color": "msx-glass",
+            "action": "panel:request:input",
+            "properties": {
+                "input:title": "Поиск фильма",
+                "input:placeholder": "Введите название фильма...",
+                "input:action": "interaction:commit:search"
+            }
+        },
+        {
+            "id": "favorites",
+            "title": "⭐ Избранное",
+            "description": "Ваши избранные фильмы",
+            "icon": "msx-white-soft:star",
+            "color": "msx-glass",
+            "action": "content:request:interaction:favorites"
+        },
+        {
+            "id": "history",
+            "title": "📜 История",
+            "description": "История просмотров",
+            "icon": "msx-white-soft:history",
+            "color": "msx-glass",
+            "action": "content:request:interaction:history"
+        }
+    ]
+}

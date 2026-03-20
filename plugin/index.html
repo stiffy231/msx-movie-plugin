@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FilmHub MSX Plugin</title>
+    <script src="http://msx.benzac.de/js/tvx-plugin.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #000;
+        }
+    </style>
+</head>
+<body>
+<script>
+// ============================================
+// FilmHub MSX - Plugin для просмотра фильмов
+// Версия: 1.0.0
+// ============================================
+
+(function() {
+    'use strict';
+
+    // ============================================
+    // КОНФИГУРАЦИЯ API
+    // ============================================
+    // Получите бесплатный API ключ на https://www.themoviedb.org/settings/api
+    var TMDB_API_KEY = '2147ffcdabebb56e2635ceedaa734134'; // Вставьте ваш API ключ TMDB
+    
+    // Альтернативные источники (раскомментируйте если нужно):
+    // var API_BASE = 'https://api.kinopoisk.dev'; // Кинопоиск API
+    // var API_BASE = 'https://ott-details.p.rapidapi.com'; // RapidAPI
+    
+    var TMDB_BASE = 'https://api.themoviedb.org/3';
+    var TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
+    var TMDB_IMAGE_BACKDROP = 'https://image.tmdb.org/t/p/original';
+    var LANGUAGE = 'ru-RU'; // Язык контента
+
+    // Хранилище данных
+    var storage = TVXServices.storage;
+    var ajax = TVXServices.ajax;
+    var logger = TVXServices.logger;
+
+    // Кэш данных
+    var dataCache = {};
+    var cacheTimeout = 300000; // 5 минут
+
+    // ============================================
+    // Обработчик взаимодействия
+    // ============================================
+    function MyHandler() {
+        var self = this;
+        
+        this.init = function() {
+            logger.info('FilmHub MSX Handler initialized');
+            // Загружаем историю просмотров
+            loadHistory();
+        };
+
+        this.ready = function() {
+            logger.info('FilmHub MSX Handler ready');
+        };
+
+        // Обработка событий
+        this.handleEvent = function(data) {
+            logger.info('Event received: ' + JSON.stringify(data));
+            
+            if (data.event === 'app:resume') {
+                // Обновляем контент при возврате в приложение
+                refreshContent();
+            }
+        };
+
+        // Обработка данных
+        this.handleData = function(data) {
+            logger.info('Data received: ' + JSON.stringify(data));
+        };
+
+        // Обработка запросов
+        this.handleRequest = function(dataId, data, callback) {
+            logger.info('Request: ' + dataId);
+            
+            // Запрос информации о фильме (movie_123)
+            if (dataId.indexOf('movie_') === 0) {
+                loadMovieDetails(dataId, callback);
+                return;
+            }
+            
+            // Запрос похожих фильмов (similar_123)
+            if (dataId.indexOf('similar_') === 0) {
+                var tmdbId = dataId.replace('similar_', '');
+                loadSimilarMovies(tmdbId, callback);
+                return;
+            }
+            
+            switch(dataId) {
+                case 'movies_new':
+                case 'movies_popular':
+                case 'movies_top_rated':
+                case 'movies_upcoming':
+                case 'movies_action':
+                case 'movies_comedy':
+                case 'movies_drama':
+                case 'movies_horror':
+                case 'movies_scifi':
+                case 'movies_romance':
+                case 'movies_adventure':
+                case 'movies_thriller':
+                case 'movies_crime':
+                case 'movies_animation':
+                    var category = dataId.replace('movies_', '');
+                    loadMoviesByCategory(category, callback);
+                    break;
+                    
+                case 'series':
+                    loadSeries(callback);
+                    break;
+                    
+                case 'favorites':
+                    loadFavorites(callback);
+                    break;
+                    
+                case 'history':
+                    loadHistoryPage(callback);
+                    break;
+                    
+                case 'search':
+                    handleSearch(data, callback);
+                    break;
+                    
+                default:
+                    callback(null);
+            }
+        };
+
+        // Обработка ошибок
+        this.onError = function(message, error) {
+            logger.error('Error: ' + message, error);
+        };
+        
+        // Обработка commit действий (от форм и кнопок)
+        this.handleCommit = function(action, data) {
+            logger.info('Commit action: ' + action);
+            
+            // Добавление видео для фильма
+            if (action.indexOf('add_video:') === 0) {
+                var tmdbId = action.split(':')[1];
+                var videoUrl = data ? (data.value || data.text || '') : '';
+                
+                if (videoUrl) {
+                    storage.set('video_' + tmdbId, videoUrl);
+                    TVXInteractionPlugin.showContent({
+                        "type": "list",
+                        "headline": "✅ Видео добавлено",
+                        "items": [{
+                            "id": "success",
+                            "title": "Видео сохранено",
+                            "description": "Теперь вы можете смотреть этот фильм",
+                            "icon": "msx-white-soft:check",
+                            "color": "msx-green",
+                            "action": "interaction:commit:reload_movie:" + tmdbId
+                        }]
+                    });
+                }
+                return;
+            }
+            
+            // Переизбранное
+            if (action.indexOf('toggle_favorite:') === 0) {
+                var tmdbId = action.split(':')[1];
+                toggleFavorite(tmdbId);
+                TVXInteractionPlugin.showContent({
+                    "type": "list",
+                    "headline": "Готово",
+                    "items": [{
+                        "id": "success",
+                        "title": "Избранное обновлено",
+                        "description": "",
+                        "icon": "msx-white-soft:check",
+                        "color": "msx-green",
+                        "action": "interaction:commit:reload_movie:" + tmdbId
+                    }]
+                });
+                return;
+            }
+            
+            // Перезагрузка страницы фильма
+            if (action.indexOf('reload_movie:') === 0) {
+                var tmdbId = action.split(':')[1];
+                loadMovieDetails('movie_' + tmdbId, function(contentData) {
+                    TVXInteractionPlugin.showContent(contentData);
+                });
+                return;
+            }
+            
+            // Поиск
+            if (action.indexOf('search:') === 0) {
+                var query = action.split(':')[1];
+                handleSearch({value: query}, function(contentData) {
+                    TVXInteractionPlugin.showContent(contentData);
+                });
+                return;
+            }
+        };
+    }
+
+    // ============================================
+    // Функции загрузки фильмов из TMDB API
+    // ============================================
+
+    function loadMoviesByCategory(category, callback) {
+        var cachedData = getCachedData('movies_' + category);
+        
+        if (cachedData) {
+            callback(cachedData);
+            return;
+        }
+
+        // Загружаем новинки из TMDB
+        fetchMoviesFromTMDB(category, function(contentData) {
+            setCachedData('movies_' + category, contentData);
+            callback(contentData);
+        });
+    }
+
+    function fetchMoviesFromTMDB(category, callback) {
+        if (!TMDB_API_KEY) {
+            // Если API ключ не установлен, показываем сообщение
+            callback({
+                "type": "list",
+                "headline": getCategoryName(category),
+                "items": [{
+                    "id": "no_api_key",
+                    "title": "⚠️ Требуется API ключ",
+                    "description": "Получите бесплатный ключ на https://www.themoviedb.org/settings/api и укажите его в plugin/index.html",
+                    "icon": "msx-white-soft:settings",
+                    "color": "msx-glass"
+                }]
+            });
+            return;
+        }
+
+        var url = getTMDBUrlForCategory(category);
+        
+        ajax.get(url, function(error, response) {
+            if (error) {
+                logger.error('TMDB API Error:', error);
+                callback(getErrorContent('Ошибка загрузки данных'));
+                return;
+            }
+            
+            try {
+                var data = JSON.parse(response);
+                var movies = [];
+                
+                for (var i = 0; i < (data.results || []).length; i++) {
+                    var movie = data.results[i];
+                    
+                    // Пропускаем фильмы без названия
+                    if (!movie.title && !movie.name) continue;
+                    
+                    var releaseYear = '';
+                    if (movie.release_date) {
+                        releaseYear = movie.release_date.substring(0, 4);
+                    } else if (movie.first_air_date) {
+                        releaseYear = movie.first_air_date.substring(0, 4);
+                    }
+                    
+                    var rating = movie.vote_average ? movie.vote_average.toFixed(1) : '';
+                    var posterUrl = movie.poster_path ? TMDB_IMAGE_BASE + movie.poster_path : '';
+                    var backdropUrl = movie.backdrop_path ? TMDB_IMAGE_BACKDROP + movie.backdrop_path : '';
+                    
+                    movies.push({
+                        "id": "tmdb_" + movie.id,
+                        "tmdbId": movie.id,
+                        "title": movie.title || movie.name || 'Без названия',
+                        "description": (movie.overview ? movie.overview : 'Описание отсутствует') + 
+                                      (releaseYear ? ' | ' + releaseYear : '') +
+                                      (rating ? ' | ⭐ ' + rating : ''),
+                        "icon": posterUrl || "msx-white-soft:movie",
+                        "image": backdropUrl || posterUrl || '',
+                        "color": "msx-glass",
+                        "action": "content:request:interaction:movie_" + movie.id,
+                        "properties": {
+                            "tmdbId": movie.id,
+                            "videoUrl": "",
+                            "title": movie.title || movie.name,
+                            "overview": movie.overview || '',
+                            "releaseDate": movie.release_date || movie.first_air_date || '',
+                            "rating": rating,
+                            "posterPath": movie.poster_path || '',
+                            "backdropPath": movie.backdrop_path || ''
+                        }
+                    });
+                }
+                
+                if (movies.length === 0) {
+                    callback(getErrorContent('Фильмы не найдены'));
+                    return;
+                }
+                
+                var contentData = {
+                    "type": "list",
+                    "headline": getCategoryName(category),
+                    "preload": "next",
+                    "items": movies
+                };
+                
+                callback(contentData);
+            } catch (e) {
+                logger.error('Parse error:', e);
+                callback(getErrorContent('Ошибка обработки данных'));
+            }
+        }, {
+            headers: {
+                'Accept': 'application/json'
+            }
+        });
+    }
+
+    function getTMDBUrlForCategory(category) {
+        var endpoints = {
+            'new': TMDB_BASE + '/movie/now_playing?language=' + LANGUAGE + '&page=1&api_key=' + TMDB_API_KEY,
+            'popular': TMDB_BASE + '/movie/popular?language=' + LANGUAGE + '&page=1&api_key=' + TMDB_API_KEY,
+            'top_rated': TMDB_BASE + '/movie/top_rated?language=' + LANGUAGE + '&page=1&api_key=' + TMDB_API_KEY,
+            'upcoming': TMDB_BASE + '/movie/upcoming?language=' + LANGUAGE + '&page=1&api_key=' + TMDB_API_KEY,
+            'action': TMDB_BASE + '/discover/movie?with_genres=28&language=' + LANGUAGE + '&sort_by=popularity.desc&page=1&api_key=' + TMDB_API_KEY,
+            'comedy': TMDB_BASE + '/discover/movie?with_genres=35&language=' + LANGUAGE + '&sort_by=popularity.desc&page=1&api_key=' + TMDB_API_KEY,
+            'drama': TMDB_BASE + '/discover/movie?with_genres=18&language=' + LANGUAGE + '&sort_by=popularity.desc&page=1&api_key=' + TMDB_API_KEY,
+            'horror': TMDB_BASE + '/discover/movie?with_genres=27&language=' + LANGUAGE + '&sort_by=popularity.desc&page=1&api_key=' + TMDB_API_KEY,
+            'scifi': TMDB_BASE + '/discover/movie?with_genres=878&language=' + LANGUAGE + '&sort_by=popularity.desc&page=1&api_key=' + TMDB_API_KEY,
+            'romance': TMDB_BASE + '/discover/movie?with_genres=10749&language=' + LANGUAGE + '&sort_by=popularity.desc&page=1&api_key=' + TMDB_API_KEY,
+            'adventure': TMDB_BASE + '/discover/movie?with_genres=12&language=' + LANGUAGE + '&sort_by=popularity.desc&page=1&api_key=' + TMDB_API_KEY,
+            'thriller': TMDB_BASE + '/discover/movie?with_genres=53&language=' + LANGUAGE + '&sort_by=popularity.desc&page=1&api_key=' + TMDB_API_KEY,
+            'crime': TMDB_BASE + '/discover/movie?with_genres=80&language=' + LANGUAGE + '&sort_by=popularity.desc&page=1&api_key=' + TMDB_API_KEY,
+            'animation': TMDB_BASE + '/discover/movie?with_genres=16&language=' + LANGUAGE + '&sort_by=popularity.desc&page=1&api_key=' + TMDB_API_KEY
+        };
+        
+        return endpoints[category] || endpoints['popular'];
+    }
+
+    function getCategoryName(category) {
+        var names = {
+            'new': '🆕 Новинки кино',
+            'popular': '🔥 Популярное',
+            'top_rated': '⭐ Лучшие фильмы',
+            'upcoming': '📅 Скоро в кино',
+            'action': '💥 Боевики',
+            'comedy': '😂 Комедии',
+            'drama': '🎭 Драмы',
+            'horror': '👻 Ужасы',
+            'scifi': '🚀 Фантастика',
+            'romance': '💕 Мелодрамы',
+            'adventure': '🗺️ Приключения',
+            'thriller': '😱 Триллеры',
+            'crime': '🔫 Криминал',
+            'animation': '🎨 Анимация'
+        };
+        return names[category] || category;
+    }
+
+    function getErrorContent(message) {
+        return {
+            "type": "list",
+            "headline": "Ошибка",
+            "items": [{
+                "id": "error",
+                "title": "⚠️ " + message,
+                "description": "Проверьте подключение к интернету и API ключ",
+                "icon": "msx-white-soft:error",
+                "color": "msx-glass"
+            }]
+        };
+    }
+
+    // ============================================
+    // Страница фильма с информацией и кнопкой play
+    // ============================================
+    function loadMovieDetails(movieId, callback) {
+        if (!TMDB_API_KEY) {
+            callback(getErrorContent('Требуется API ключ TMDB'));
+            return;
+        }
+
+        // Извлекаем настоящий ID из формата "movie_tmdb_123"
+        var tmdbId = movieId.replace('movie_', '');
+        
+        var url = TMDB_BASE + '/movie/' + tmdbId + '?language=' + LANGUAGE + '&api_key=' + TMDB_API_KEY;
+        
+        ajax.get(url, function(error, response) {
+            if (error) {
+                logger.error('Movie details error:', error);
+                callback(getErrorContent('Ошибка загрузки информации о фильме'));
+                return;
+            }
+            
+            try {
+                var movie = JSON.parse(response);
+                var backdropUrl = movie.backdrop_path ? TMDB_IMAGE_BACKDROP + movie.backdrop_path : '';
+                var posterUrl = movie.poster_path ? TMDB_IMAGE_BASE + movie.poster_path : '';
+                
+                // Получаем видео URL из настроек или показываем поле для ввода
+                var videoUrl = storage.get('video_' + tmdbId, '');
+                
+                var genres = [];
+                for (var i = 0; i < (movie.genres || []).length; i++) {
+                    genres.push(movie.genres[i].name);
+                }
+                
+                var description = movie.overview || 'Описание отсутствует';
+                description += '\n\n🎬 Жанр: ' + (genres.join(', ') || 'Не указан');
+                description += '\n📅 Год: ' + ((movie.release_date || '').substring(0, 4) || 'Не указан');
+                description += '\n⏱️ Длительность: ' + (movie.runtime || '?') + ' мин';
+                description += '\n⭐ Рейтинг: ' + (movie.vote_average ? movie.vote_average.toFixed(1) : '?') + '/10';
+                
+                var items = [];
+                
+                // Добавляем баннер фильма
+                if (backdropUrl) {
+                    items.push({
+                        "type": "space",
+                        "layout": "0,0,12,4",
+                        "offset": "-1,-1,2,1",
+                        "color": "msx-glass",
+                        "image": backdropUrl,
+                        "imageFiller": "cover"
+                    });
+                }
+                
+                // Кнопка воспроизведения
+                if (videoUrl) {
+                    items.push({
+                        "id": "play_movie",
+                        "title": "▶️ Смотреть фильм",
+                        "description": movie.title,
+                        "icon": "msx-white-soft:play-arrow",
+                        "color": "msx-green",
+                        "layout": "0,4,4,1",
+                        "focus": true,
+                        "action": "video:plugin:http://msx.benzac.de/plugins/html5x.html?url=" + encodeURIComponent(videoUrl),
+                        "properties": {
+                            "resume:position": storage.get('resume_' + tmdbId, '0') || '0',
+                            "button:content:icon": "settings",
+                            "button:content:action": "panel:request:player:options"
+                        }
+                    });
+                } else {
+                    // Если видео не добавлено, показываем поле для ввода URL
+                    items.push({
+                        "id": "add_video",
+                        "title": "➕ Добавить видео",
+                        "description": "Вставьте ссылку на видеофайл (mp4, m3u8)",
+                        "icon": "msx-white-soft:add",
+                        "color": "msx-blue",
+                        "layout": "0,4,4,1",
+                        "focus": true,
+                        "action": "panel:request:input",
+                        "properties": {
+                            "input:title": "Добавить видео для: " + movie.title,
+                            "input:placeholder": "https://example.com/video.mp4",
+                            "input:action": "interaction:commit:add_video:" + tmdbId
+                        }
+                    });
+                }
+                
+                // Кнопка избранного
+                var isFavorite = isMovieFavorite(tmdbId);
+                items.push({
+                    "id": "toggle_favorite",
+                    "title": isFavorite ? "⭐ В избранном" : "☆ В избранное",
+                    "description": isFavorite ? "Удалить из избранного" : "Добавить в избранное",
+                    "icon": isFavorite ? "msx-white-soft:star" : "msx-white-soft:star-outline",
+                    "color": "transparent",
+                    "layout": "4,4,4,1",
+                    "action": "interaction:commit:toggle_favorite:" + tmdbId
+                });
+                
+                // Информация о фильме
+                items.push({
+                    "id": "movie_info",
+                    "title": "📊 Информация",
+                    "description": description,
+                    "icon": posterUrl || "msx-white-soft:movie",
+                    "color": "transparent",
+                    "layout": "8,4,4,1"
+                });
+                
+                // Похожие фильмы
+                items.push({
+                    "id": "similar",
+                    "title": "🎬 Похожие фильмы",
+                    "description": "Нажмите для просмотра",
+                    "icon": "msx-white-soft:movie-filter",
+                    "color": "msx-glass",
+                    "layout": "0,5,4,1",
+                    "action": "content:request:interaction:similar_" + tmdbId
+                });
+                
+                var contentData = {
+                    "type": "list",
+                    "headline": movie.title,
+                    "preload": "next",
+                    "items": items
+                };
+                
+                callback(contentData);
+            } catch (e) {
+                logger.error('Parse error:', e);
+                callback(getErrorContent('Ошибка обработки данных'));
+            }
+        }, {
+            headers: {
+                'Accept': 'application/json'
+            }
+        });
+    }
+
+    // ============================================
+    // Сериалы
+    // ============================================
+    function loadSeries(callback) {
+        if (!TMDB_API_KEY) {
+            callback(getErrorContent('Требуется API ключ TMDB'));
+            return;
+        }
+        
+        // Загружаем популярные сериалы из TMDB
+        var url = TMDB_BASE + '/tv/popular?language=' + LANGUAGE + '&page=1&api_key=' + TMDB_API_KEY;
+        
+        ajax.get(url, function(error, response) {
+            if (error) {
+                logger.error('Series API Error:', error);
+                callback(getErrorContent('Ошибка загрузки сериалов'));
+                return;
+            }
+            
+            try {
+                var data = JSON.parse(response);
+                var items = [];
+                
+                for (var i = 0; i < (data.results || []).length; i++) {
+                    var show = data.results[i];
+                    var posterUrl = show.poster_path ? TMDB_IMAGE_BASE + show.poster_path : '';
+                    
+                    items.push({
+                        "id": "series_" + show.id,
+                        "title": show.name || 'Без названия',
+                        "description": (show.overview || 'Описание отсутствует') + 
+                                      ' | ' + ((show.first_air_date || '').substring(0, 4) || '?') +
+                                      ' | ⭐ ' + (show.vote_average ? show.vote_average.toFixed(1) : '?'),
+                        "icon": posterUrl || "msx-white-soft:tv",
+                        "color": "msx-glass",
+                        "action": "content:request:interaction:series_" + show.id
+                    });
+                }
+                
+                callback({
+                    "type": "list",
+                    "headline": "📺 Сериалы",
+                    "preload": "next",
+                    "items": items
+                });
+            } catch (e) {
+                logger.error('Parse error:', e);
+                callback(getErrorContent('Ошибка обработки данных'));
+            }
+        }, {
+            headers: {
+                'Accept': 'application/json'
+            }
+        });
+    }
+
+    // ============================================
+    // Похожие фильмы
+    // ============================================
+    function loadSimilarMovies(tmdbId, callback) {
+        if (!TMDB_API_KEY) {
+            callback(getErrorContent('Требуется API ключ TMDB'));
+            return;
+        }
+        
+        var url = TMDB_BASE + '/movie/' + tmdbId + '/similar?language=' + LANGUAGE + '&page=1&api_key=' + TMDB_API_KEY;
+        
+        ajax.get(url, function(error, response) {
+            if (error) {
+                logger.error('Similar movies error:', error);
+                callback(getErrorContent('Ошибка загрузки'));
+                return;
+            }
+            
+            try {
+                var data = JSON.parse(response);
+                var items = [];
+                
+                for (var i = 0; i < (data.results || []).length; i++) {
+                    var movie = data.results[i];
+                    var posterUrl = movie.poster_path ? TMDB_IMAGE_BASE + movie.poster_path : '';
+                    
+                    items.push({
+                        "id": "tmdb_" + movie.id,
+                        "title": movie.title || 'Без названия',
+                        "description": (movie.overview || 'Описание отсутствует').substring(0, 100) + '...',
+                        "icon": posterUrl || "msx-white-soft:movie",
+                        "color": "msx-glass",
+                        "action": "content:request:interaction:movie_" + movie.id
+                    });
+                }
+                
+                callback({
+                    "type": "list",
+                    "headline": "🎬 Похожие фильмы",
+                    "preload": "next",
+                    "items": items
+                });
+            } catch (e) {
+                logger.error('Parse error:', e);
+                callback(getErrorContent('Ошибка обработки данных'));
+            }
+        }, {
+            headers: {
+                'Accept': 'application/json'
+            }
+        });
+    }
+
+    // ============================================
+    // Избранное
+    // ============================================
+    function isMovieFavorite(tmdbId) {
+        var favorites = storage.get('favorites', '[]');
+        var favoritesData = JSON.parse(favorites);
+        
+        for (var i = 0; i < favoritesData.length; i++) {
+            if (favoritesData[i].tmdbId == tmdbId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function toggleFavorite(tmdbId) {
+        var favorites = storage.get('favorites', '[]');
+        var favoritesData = JSON.parse(favorites);
+        
+        var index = -1;
+        for (var i = 0; i < favoritesData.length; i++) {
+            if (favoritesData[i].tmdbId == tmdbId) {
+                index = i;
+                break;
+            }
+        }
+
+        if (index >= 0) {
+            favoritesData.splice(index, 1);
+        } else {
+            // Добавляем фильм в избранное
+            favoritesData.push({
+                tmdbId: tmdbId,
+                timestamp: new Date().getTime()
+            });
+        }
+
+        storage.set('favorites', JSON.stringify(favoritesData));
+    }
+
+    function loadFavorites(callback) {
+        var favorites = storage.get('favorites', '[]');
+        var favoritesData = JSON.parse(favorites);
+        
+        if (favoritesData.length === 0) {
+            callback({
+                "type": "list",
+                "headline": "⭐ Избранное",
+                "items": [{
+                    "id": "no_favorites",
+                    "title": "Нет избранных",
+                    "description": "Добавьте фильмы в избранное на странице фильма",
+                    "icon": "msx-white-soft:star-outline",
+                    "color": "transparent"
+                }]
+            });
+            return;
+        }
+        
+        // Загружаем информацию о каждом фильме из избранного
+        var items = [];
+        var loaded = 0;
+        
+        for (var i = 0; i < favoritesData.length; i++) {
+            (function(index) {
+                var favId = favoritesData[index].tmdbId;
+                var url = TMDB_BASE + '/movie/' + favId + '?language=' + LANGUAGE + '&api_key=' + TMDB_API_KEY;
+                
+                ajax.get(url, function(error, response) {
+                    loaded++;
+                    
+                    if (!error && response) {
+                        try {
+                            var movie = JSON.parse(response);
+                            var posterUrl = movie.poster_path ? TMDB_IMAGE_BASE + movie.poster_path : '';
+                            
+                            items.push({
+                                "id": "fav_" + movie.id,
+                                "title": movie.title,
+                                "description": movie.overview || 'Описание отсутствует',
+                                "icon": posterUrl || "msx-white-soft:movie",
+                                "color": "msx-glass",
+                                "action": "content:request:interaction:movie_" + movie.id
+                            });
+                        } catch (e) {
+                            // Ошибка парсинга
+                        }
+                    }
+                    
+                    // Когда все загружено, возвращаем результат
+                    if (loaded >= favoritesData.length) {
+                        callback({
+                            "type": "list",
+                            "headline": "⭐ Избранное",
+                            "preload": "next",
+                            "items": items
+                        });
+                    }
+                }, {
+                    headers: {
+                        'Accept': 'application/json'
+                    }
+                });
+            })(i);
+        }
+    }
+
+    // ============================================
+    // История просмотров
+    // ============================================
+    function loadHistory() {
+        // Загружаем историю при инициализации
+    }
+
+    function loadHistoryPage(callback) {
+        var history = storage.get('history', '[]');
+        var historyData = JSON.parse(history);
+        
+        var items = [];
+        if (historyData.length > 0) {
+            items = historyData.map(function(movie) {
+                return {
+                    "id": "hist_" + movie.id,
+                    "title": movie.title,
+                    "description": movie.description + " (Просмотрено: " + movie.position + " сек)",
+                    "icon": "msx-white-soft:history",
+                    "color": "msx-glass",
+                    "action": movie.action,
+                    "properties": {
+                        "resume:position": movie.position
+                    }
+                };
+            });
+        } else {
+            items = [{
+                "id": "no_history",
+                "title": "История пуста",
+                "description": "Здесь будет история ваших просмотров",
+                "icon": "msx-white-soft:history",
+                "color": "transparent"
+            }];
+        }
+
+        var contentData = {
+            "type": "list",
+            "headline": "📜 История просмотров",
+            "preload": "next",
+            "items": items
+        };
+        callback(contentData);
+    }
+
+    function saveToHistory(movieData, position) {
+        var history = storage.get('history', '[]');
+        var historyData = JSON.parse(history);
+        
+        // Удаляем старую запись если есть
+        for (var i = 0; i < historyData.length; i++) {
+            if (historyData[i].id === movieData.id) {
+                historyData.splice(i, 1);
+                break;
+            }
+        }
+        
+        // Добавляем в начало
+        historyData.unshift({
+            id: movieData.id,
+            title: movieData.title,
+            description: movieData.description,
+            action: movieData.action,
+            position: position,
+            timestamp: new Date().getTime()
+        });
+        
+        // Храним только последние 50 записей
+        if (historyData.length > 50) {
+            historyData = historyData.slice(0, 50);
+        }
+        
+        storage.set('history', JSON.stringify(historyData));
+    }
+
+    // ============================================
+    // Поиск
+    // ============================================
+    function handleSearch(data, callback) {
+        var query = data ? (data.value || data.text || '') : '';
+        
+        if (!query || query.trim() === '') {
+            callback({
+                "type": "list",
+                "headline": "🔍 Поиск",
+                "items": [{
+                    "id": "no_query",
+                    "title": "Введите запрос",
+                    "description": "Поиск фильмов по названию",
+                    "icon": "msx-white-soft:search",
+                    "color": "transparent"
+                }]
+            });
+            return;
+        }
+
+        if (!TMDB_API_KEY) {
+            callback(getErrorContent('Требуется API ключ TMDB'));
+            return;
+        }
+
+        // Поиск через TMDB API
+        var url = TMDB_BASE + '/search/movie?query=' + encodeURIComponent(query) + 
+                  '&language=' + LANGUAGE + '&page=1&api_key=' + TMDB_API_KEY;
+
+        ajax.get(url, function(error, response) {
+            if (error) {
+                logger.error('Search API Error:', error);
+                callback(getErrorContent('Ошибка поиска'));
+                return;
+            }
+
+            try {
+                var data = JSON.parse(response);
+                var results = [];
+
+                for (var i = 0; i < (data.results || []).length; i++) {
+                    var movie = data.results[i];
+                    var posterUrl = movie.poster_path ? TMDB_IMAGE_BASE + movie.poster_path : '';
+                    var releaseYear = movie.release_date ? movie.release_date.substring(0, 4) : '';
+
+                    results.push({
+                        "id": "tmdb_" + movie.id,
+                        "title": movie.title || 'Без названия',
+                        "description": (movie.overview || 'Описание отсутствует').substring(0, 100) + 
+                                      (releaseYear ? ' | ' + releaseYear : ''),
+                        "icon": posterUrl || "msx-white-soft:movie",
+                        "color": "msx-glass",
+                        "action": "content:request:interaction:movie_" + movie.id
+                    });
+                }
+
+                if (results.length === 0) {
+                    results = [{
+                        "id": "no_results",
+                        "title": "Ничего не найдено",
+                        "description": "По запросу \"" + query + "\" ничего не найдено",
+                        "icon": "msx-white-soft:search-off",
+                        "color": "transparent"
+                    }];
+                }
+
+                var contentData = {
+                    "type": "list",
+                    "headline": "🔍 Поиск: " + query,
+                    "preload": "next",
+                    "items": results
+                };
+
+                callback(contentData);
+            } catch (e) {
+                logger.error('Parse error:', e);
+                callback(getErrorContent('Ошибка обработки данных'));
+            }
+        }, {
+            headers: {
+                'Accept': 'application/json'
+            }
+        });
+    }
+
+    // ============================================
+    // Кэширование
+    // ============================================
+    function getCachedData(key) {
+        var cached = dataCache[key];
+        if (cached && (new Date().getTime() - cached.timestamp) < cacheTimeout) {
+            return cached.data;
+        }
+        return null;
+    }
+
+    function setCachedData(key, data) {
+        dataCache[key] = {
+            data: data,
+            timestamp: new Date().getTime()
+        };
+    }
+
+    function refreshContent() {
+        dataCache = {};
+    }
+
+    // ============================================
+    // Инициализация плагина
+    // ============================================
+    TVXPluginTools.onReady(function() {
+        var handler = new MyHandler();
+        TVXInteractionPlugin.setupHandler(handler);
+        TVXInteractionPlugin.init();
+        
+        logger.info('FilmHub MSX Plugin v1.0.0 initialized');
+    });
+
+})();
+</script>
+</body>
+</html>

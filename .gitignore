@@ -1,0 +1,5 @@
+# FilmHub MSX Plugin
+node_modules/
+cache/
+.DS_Store
+*.log
